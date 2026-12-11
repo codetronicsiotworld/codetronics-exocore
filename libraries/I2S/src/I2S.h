@@ -170,11 +170,9 @@ private:
     int32_t _holdWord = 0;
     int _isHolding = 0;
 
-    void (*_cbInput)();
     void (*_cbdInput)(void *);
     void *_cbdataInput;
 
-    void (*_cbOutput)();
     void (*_cbdOutput)(void *);
     void *_cbdataOutput;
 
@@ -188,8 +186,4 @@ private:
     PIOProgram *_i2sMCLK;
     PIO _pio, _pioMCLK;
     int _sm, _smMCLK;
-
-    static const int I2SSYSCLK_44_1 = 135600; // 44.1, 88.2 kHz sample rates
-    static const int I2SSYSCLK_8 = 153600;  // 8k, 16, 32, 48, 96, 192 kHz
-
 };

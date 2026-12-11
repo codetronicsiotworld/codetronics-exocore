@@ -29,13 +29,13 @@ extern "C" {
 
 #include <AddrList.h>
 #include <Arduino.h>
-#include "lwip/timeouts.h"
+#include <lwip/timeouts.h>
 
 //#include <PolledTimeout.h>
 
 #define PBUF_ALIGNER_ADJUST 4
 #define PBUF_ALIGNER(x) ((void*)((((intptr_t)(x))+3)&~3))
-#define PBUF_HELPER_FLAG 0xff // lwIP pbuf flag: u8_t
+#define PBUF_HELPER_FLAG 0x80 // lwIP pbuf flag: u8_t, making sure not to use any bits set by LWIP itself
 
 class UdpContext {
 public:
@@ -85,7 +85,7 @@ public:
     }
 
     void unref() {
-        DEBUGV(":ur %d\r\n", _refcnt);
+        DEBUGV(":ur %d", _refcnt);
         if (--_refcnt == 0) {
             delete this;
         }
@@ -183,7 +183,7 @@ public:
             pb = pb->next;
         }
         l += snprintf(&buf[l], sizeof(buf) - l, "(end)");
-        DEBUGV("%s\n", buf);
+        DEBUGV("%s", buf);
     }
 #else
     void printChain(const pbuf* pb, const char* msg) const {
@@ -307,7 +307,7 @@ public:
 
         size_t max_size = _rx_buf_size - _rx_buf_offset;
         size = (size < max_size) ? size : max_size;
-        DEBUGV(":urd %d, %d, %d\r\n", size, _rx_buf_size, _rx_buf_offset);
+        DEBUGV(":urd %d, %d, %d", size, _rx_buf_size, _rx_buf_offset);
 
         void* buf = pbuf_get_contiguous(_rx_buf, dst, size, size, _rx_buf_offset);
         if (!buf) {
@@ -400,7 +400,7 @@ private:
         pbuf* tx_copy = pbuf_alloc(PBUF_TRANSPORT, data_size, PBUF_RAM);
         if (tx_copy) {
             uint8_t* dst = reinterpret_cast<uint8_t*>(tx_copy->payload);
-            for (pbuf* p = _tx_buf_head; p; p = p->next) {
+            for (pbuf * p = _tx_buf_head; p; p = p->next) {
                 size_t will_copy = (data_size < p->len) ? data_size : p->len;
                 memcpy(dst, p->payload, will_copy);
                 dst += will_copy;
@@ -424,7 +424,7 @@ private:
 
         err_t err = udp_sendto(_pcb, tx_copy, addr, port);
         if (err != ERR_OK) {
-            DEBUGV(":ust rc=%d\r\n", (int) err);
+            DEBUGV(":ust rc=%d", (int) err);
         }
 
         pbuf_free(tx_copy);
@@ -494,7 +494,7 @@ private:
             if (p) {
                 // pbuf chain too deep, dropping
                 pbuf_free(pb);
-                DEBUGV(":udr\r\n");
+                DEBUGV(":udr");
                 return;
             }
         }
@@ -528,7 +528,7 @@ private:
             pbuf_cat(_rx_buf, pb_helper);
 
             // now chain the new data pbuf
-            DEBUGV(":urch %d, %d\r\n", _rx_buf->tot_len, pb->tot_len);
+            DEBUGV(":urch %d, %d", _rx_buf->tot_len, pb->tot_len);
             pbuf_cat(_rx_buf, pb);
         } else {
             _currentAddr.srcaddr = srcaddr;
@@ -536,7 +536,7 @@ private:
             _currentAddr.srcport = srcport;
             _currentAddr.input_netif = ip_current_input_netif();
 
-            DEBUGV(":urn %d\r\n", pb->tot_len);
+            DEBUGV(":urn %d", pb->tot_len);
             _first_buf_taken = false;
             _rx_buf = pb;
             _rx_buf_offset = 0;

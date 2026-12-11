@@ -20,13 +20,18 @@
 
 #include "Arduino.h"
 #include "USB.h"
+#include "CoreClock.h"
 #include <pico/stdlib.h>
 #include <pico/multicore.h>
 #include <hardware/vreg.h>
+#ifdef USE_TINYUSB
+#include "Adafruit_TinyUSB_API.h"
+#endif
 #include <reent.h>
 #ifdef RP2350_PSRAM_CS
 #include "psram.h"
 #endif
+#include "esphosted_bt.h"
 
 RP2040 rp2040;
 extern "C" {
@@ -48,7 +53,21 @@ extern void __EnableBluetoothDebug(Print &);
 
 // Weak empty variant initialization. May be redefined by variant files.
 void initVariant() __attribute__((weak));
-void initVariant() { }
+
+// We do normal workflow inits for the CYW32 boards.  If you need a custom init, define PICO_CYW43_NO_DEFAULT_INIT=1 in your makeboards
+#if defined(PICO_CYW43_SUPPORTED) && !defined(PICO_CYW43_NO_DEFAULT_INIT)
+#include "cyw43_wrappers.h"
+void initVariant() {
+#ifdef PICO_CYW43_PINOUT
+    static uint cyw43_pin_array[CYW43_PIN_INDEX_WL_COUNT] = { PICO_CYW43_PINOUT };
+    cyw43_set_pins_wl(cyw43_pin_array);
+#endif // PICO_CYW43_PINOUT
+    init_cyw43_wifi();
+}
+#else // !PICO_CYW43_SUPPORTED
+void initVariant() {
+}
+#endif // PICO_CYW43_SUPPORTED
 
 // Optional 2nd core setup and loop
 bool core1_separate_stack __attribute__((weak)) = false;
@@ -71,10 +90,17 @@ void __attribute__((__noreturn__)) main1() {
     }
 }
 
+void __initLFSMutex() __attribute__((weak));
+void __initLFSMutex() { }
+
 extern void __loop() {
 #ifdef USE_TINYUSB
     yield();
 #endif
+
+    // Bluetooth over an ESP-Hosted link: pump the SPI bus and BTstack from
+    // thread context (no-op unless ESPHOST_BT built in and BLE initialized).
+    esphostedBtLoop();
 
     if (arduino::serialEventRun) {
         arduino::serialEventRun();
@@ -88,7 +114,10 @@ extern void __loop() {
 }
 static struct _reent *_impure_ptr1 = nullptr;
 
-extern "C" int main() {
+// Apply the clock / VREG / PSRAM-timing configuration selected by F_CPU on top of the
+// SDK default clocks.  A no-op when F_CPU is the SDK default.  Called from main() at boot and
+// by libraries (e.g. LowPower) after something has reset the clocks to the SDK defaults.
+extern "C" void __applyCoreClockConfig() {
 #if (defined(PICO_RP2040) && (F_CPU != 125000000)) || (defined(PICO_RP2350) && (F_CPU != 150000000))
 
 #if defined(PICO_RP2040)
@@ -124,6 +153,14 @@ extern "C" int main() {
 #endif
 
 #endif // over/underclock
+}
+
+bool __booted = false;
+
+extern "C" int main() {
+    __booted = true;
+
+    __applyCoreClockConfig();
 
 #ifndef __FREERTOS
     // Allocate impure_ptr (newlib temps) if there is a 2nd core running
@@ -141,7 +178,7 @@ extern "C" int main() {
 #else
     initVariant();
 #endif
-
+    __initLFSMutex();
 
 #ifndef NO_USB
 #ifdef USE_TINYUSB
@@ -157,7 +194,7 @@ extern "C" int main() {
 
 #if defined DEBUG_RP2040_PORT && !defined(__FREERTOS)
     DEBUG_RP2040_PORT.begin(115200);
-#if (defined(ENABLE_BLUETOOTH) || defined(ENABLE_BLE)) && defined(DEBUG_RP2040_BLUETOOTH)
+#if (defined(ENABLE_BLUETOOTH) || defined(ENABLE_BLE)) && defined(DEBUG_RP2040_BTSTACK)
     __EnableBluetoothDebug(DEBUG_RP2040_PORT);
 #endif
 #endif
@@ -242,5 +279,35 @@ extern "C" void __attribute__((__noreturn__)) __wrap___stack_chk_fail() {
     while (true) {
         panic("*** stack smashing detected ***: terminated\n");
     }
+}
+
+
+// Pico_Low_Power needs stdio_flush...
+// Non-blocking in every configuration: SerialUSB::flush() and TinyUSB_Device_FlushCDC() only
+// kick off a transfer and never wait for a host.  Without USB (NO_USB) or with the Adafruit stack
+// (where "Serial" only exists if the sketch pulls the library in) don't reference Serial at all.
+// With the Adafruit device stack go through its TinyUSB_Device_FlushCDC(), like yield() does:
+// it flushes every CDC instance (not just the first) and takes the library's own USB locking.
+extern "C" void stdio_flush() {
+#if defined(NO_USB)
+    // Nothing to flush
+#elif defined(USE_TINYUSB_HOST)
+    // Native USB host mode: no device CDC to flush.
+#elif defined(USE_TINYUSB)
+    TinyUSB_Device_FlushCDC();
+#else
+    Serial.flush();
+#endif
+}
+
+// exit/atexist have no meaning here
+extern "C" void __wrap_exit(int status) {
+    (void) status;
+    panic("exit");
+}
+
+extern "C" int __wrap_atexit(void (*function)(void)) {
+    (void) function;
+    return 0; // We lie, sorry!
 }
 

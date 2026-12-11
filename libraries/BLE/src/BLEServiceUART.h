@@ -25,6 +25,9 @@
 #include "BLEService.h"
 #include "BLECharacteristic.h"
 #include <pico/async_context.h>
+#ifdef ESPHOST_BT
+#include <btstack_run_loop.h>
+#endif
 #include <LocklessQueue.h>
 
 class BLEServiceUART : public BLEService, public BLECharacteristicCallbacks, public arduino::HardwareSerial {
@@ -60,8 +63,18 @@ public:
 private:
     async_at_time_worker_t _flushwork;
     static void _flushWorkCB(async_context_t *context, struct async_work_on_timeout *timeout) {
+        (void) context;
         ((BLEServiceUART *)(timeout->user_data))->flush();
     }
+
+#ifdef ESPHOST_BT
+    // No CYW43 async context on an ESP-Hosted board: schedule the buffered
+    // flush on the BTstack run loop instead, which esphostedBtLoop() services
+    // on the main thread (the same context att_server_notify needs).
+    btstack_timer_source_t _flushTimer;    static void _flushTimerCB(btstack_timer_source_t *ts) {
+        ((BLEServiceUART *)ts->context)->flush();
+    }
+#endif
 
     static int64_t _flushcb(alarm_id_t t, void *data) {
         (void)t;

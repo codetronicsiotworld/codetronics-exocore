@@ -84,7 +84,10 @@ extern "C" void __wrap_cyw43_post_poll_hook() {
 }
 
 extern "C" void __wrap_cyw43_schedule_internal_poll_dispatch(__unused void (*func)()) {
-    lwip_callback(cb_cyw43_do_poll, nullptr);
+    // The driver calls this under its own lock (cyw43_ctrl.c), so this must not wait for
+    // the LWIP task, which takes that lock: queue it the way an IRQ does.
+    static __callback_req _dispatchBuffer;
+    lwip_callback(cb_cyw43_do_poll, nullptr, &_dispatchBuffer);
 }
 
 
@@ -103,6 +106,7 @@ static int64_t cb_cyw43_sleep_timeout_reached(alarm_id_t id, void *ptr) {
 
 // By construction, this will only be called from the LWIP thread on core 0
 static void cb_cyw43_do_poll(void *context) { //, __unused async_when_pending_worker_t *worker) {
+    (void) context;
 #ifndef NDEBUG
     assert(get_core_num() == 0);
 #endif
@@ -124,6 +128,7 @@ static void cb_cyw43_do_poll(void *context) { //, __unused async_when_pending_wo
 }
 
 extern "C" bool __wrap_cyw43_driver_init(async_context_t *context) {
+    (void) context;
     assert(get_core_num() == 0);
     _cyw43_arch_mutex = xSemaphoreCreateRecursiveMutex();
     _cyw43_irq_called_binary = xSemaphoreCreateBinary();
@@ -135,6 +140,7 @@ extern "C" bool __wrap_cyw43_driver_init(async_context_t *context) {
 }
 
 extern "C" void __wrap_cyw43_driver_deinit(async_context_t *context) {
+    (void) context;
     panic("unsipported");
 }
 
@@ -142,7 +148,7 @@ extern "C" void __wrap_cyw43_driver_deinit(async_context_t *context) {
 // These methods are called in pensv context and on either core
 // They can be called recursively
 extern "C" void __wrap_cyw43_thread_enter() {
-    xSemaphoreTakeRecursive(_cyw43_arch_mutex, portTICK_PERIOD_MS);
+    xSemaphoreTakeRecursive(_cyw43_arch_mutex, portMAX_DELAY);
 }
 
 extern "C" void __wrap_cyw43_thread_exit() {

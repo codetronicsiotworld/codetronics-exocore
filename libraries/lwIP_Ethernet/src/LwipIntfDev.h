@@ -76,15 +76,32 @@ enum EthernetLinkStatus {
 #endif
 
 #include <lwip_wrap.h>
+#include <freertos/freertos-lwip.h>
+#ifdef ESPHOST_BT
+// esphostedBtMutex(): shared BT/link lock adopted as _hwMutex below
+#include <esphosted_bt.h>
+#endif
 
 template<class RawDev>
 class LwipIntfDev: public LwipIntf, public RawDev {
 public:
+    static void * operator new (size_t) = delete;
+
     LwipIntfDev(int8_t cs = SS, SPIClass& spi = SPI, int8_t intr = -1) :
         RawDev(cs, spi, intr), _spiUnit(spi), _mtu(DEFAULT_MTU), _intrPin(intr), _started(false), _default(false) {
         memset(&_netif, 0, sizeof(_netif));
+        lwip_init();
 #ifdef __FREERTOS
+#ifdef ESPHOST_BT
+        // Bluetooth runs over this same SPI link (esp-hosted): adopt the
+        // core's shared recursive BT/link mutex instead of a private one,
+        // so BTstack servicing and lwIP packet handling serialize on a
+        // single lock (see cores/rp2040/esphosted_bt.h).
+        _hwMutex = (SemaphoreHandle_t)esphostedBtMutex();
+#else
         _hwMutex = xSemaphoreCreateMutex();
+#endif
+        __startLWIPThread();
 #endif
     }
 
@@ -179,6 +196,9 @@ public:
     // Arduino Ethernet compatibility
     EthernetLinkStatus linkStatus();
 
+    // Hides RawDev::isLinked() so app-side PHY reads are serialized with packet I/O
+    bool isLinked();
+
 protected:
     err_t netif_init();
     void  check_route();
@@ -232,6 +252,7 @@ int LwipIntfDev<RawDev>::hostByName(const char* aHostname, IPAddress& aResult, i
 
 template<class RawDev>
 u8_t LwipIntfDev<RawDev>::_pingCB(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr) {
+    (void) pcb;
     (void) addr;
     LwipIntfDev<RawDev> *w = (LwipIntfDev<RawDev> *)arg;
     struct icmp_echo_hdr *iecho;
@@ -296,7 +317,7 @@ bool LwipIntfDev<RawDev>::config(const IPAddress& localIP, const IPAddress& gate
                                  const IPAddress& netmask, const IPAddress& dns1,
                                  const IPAddress& dns2) {
     if (_started) {
-        DEBUGV("LwipIntfDev: use config() then begin()\n");
+        DEBUGV("LwipIntfDev: use config() then begin()");
         return false;
     }
 
@@ -348,7 +369,6 @@ bool LwipIntfDev<RawDev>::begin(const uint8_t* macAddress, const uint16_t mtu) {
         return false;
     }
 
-    lwip_init();
     __startEthernetContext();
 
     if (RawDev::needsSPI()) {
@@ -429,7 +449,7 @@ bool LwipIntfDev<RawDev>::begin(const uint8_t* macAddress, const uint16_t mtu) {
 #if LWIP_IPV6_DHCP6_STATELESS
     err_t __res = dhcp6_enable_stateless(&_netif);
     (void) __res; // Not used except for debug
-    DEBUGV("LwipIntfDev: Enabled DHCP6 stateless: %d\n", __res);
+    DEBUGV("LwipIntfDev: Enabled DHCP6 stateless: %d", __res);
 #endif
 
     _started = true;
@@ -509,7 +529,19 @@ wl_status_t LwipIntfDev<RawDev>::status() {
 
 template<class RawDev>
 EthernetLinkStatus LwipIntfDev<RawDev>::linkStatus() {
-    return RawDev::isLinkDetectable() ? _started && RawDev::isLinked() ? LinkON : LinkOFF : Unknown;
+    return RawDev::isLinkDetectable() ? _started && isLinked() ? LinkON : LinkOFF : Unknown;
+}
+
+template<class RawDev>
+bool LwipIntfDev<RawDev>::isLinked() {
+#ifdef __FREERTOS
+    xSemaphoreTake(_hwMutex, portMAX_DELAY);
+#endif
+    bool ret = RawDev::isLinked();
+#ifdef __FREERTOS
+    xSemaphoreGive(_hwMutex);
+#endif
+    return ret;
 }
 
 template<class RawDev>
