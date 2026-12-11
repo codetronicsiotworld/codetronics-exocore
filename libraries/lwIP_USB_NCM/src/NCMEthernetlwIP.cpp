@@ -34,7 +34,6 @@ bool NCMEthernetlwIP::begin(const uint8_t *macAddress, const uint16_t mtu) {
 void NCMEthernetlwIP::ncmTaskFunction(void *param) {
     (void) param;
     while (true) {
-        struct pbuf *p;
         if (xSemaphoreTake(_ncm_ethernet_instance->_recv_semaphore, portMAX_DELAY) != pdTRUE) {
             continue;
         }
@@ -45,12 +44,19 @@ void NCMEthernetlwIP::ncmTaskFunction(void *param) {
 
 #ifdef __FREERTOS
 void NCMEthernetlwIP::_call_irq(void *cbData) {
+    (void) cbData;
 #else
 void NCMEthernetlwIP::_call_irq(async_context_t *context, async_when_pending_worker_t *worker) {
+    (void) context;
 #endif
 #ifdef __FREERTOS
     // In freertos we can afford to block, as long as no other code uses tinyUSB and lwIP at the same time.
     CoreMutex m(&USB.mutex);
+    if (!m) {
+        // Could not get USB mutex, try again later.
+        NCMEthernet::_set_recv_pending();
+        return;
+    }
 #else
     if (!mutex_try_enter(&USB.mutex, NULL)) {
         // Could not get USB mutex, try again later.

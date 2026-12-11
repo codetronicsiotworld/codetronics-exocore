@@ -20,6 +20,11 @@
 
 #include "lwIP_ESPHost.h"
 #include "CEspControl.h"
+#ifdef ESPHOST_BT
+// The core owns the single-slot ESP init-event callback when Bluetooth over
+// ESP-Hosted is built in; delegate the link bring-up to it.
+#include <esphosted_bt.h>
+#endif
 
 #define MAX_SOFTAP_CONNECTION_DEF 5
 
@@ -110,6 +115,16 @@ bool ESPHostLwIP::initHW() {
     instance = this;
 
     CEspControl::getInstance().listenForStationDisconnectEvent(disconnectEventCb);
+#ifdef ESPHOST_BT
+    // The init-event callback slot belongs to the core's ESP-Hosted link
+    // module (shared with Bluetooth); it brings the link up idempotently.
+    // Pull the ESPHost-side glue in first so the core has driver hooks.
+    esphostedBtGlueInstall();
+    if (!esphostedLinkBringUp()) {
+        return false;
+    }
+    wifiHwInitialized = true;
+#else
     CEspControl::getInstance().listenForInitEvent(initEventCb);
     if (CEspControl::getInstance().initSpiDriver() != 0) {
         return false;
@@ -120,6 +135,7 @@ bool ESPHostLwIP::initHW() {
         CEspControl::getInstance().communicateWithEsp();
         delay(100);
     }
+#endif
     if (wifiHwInitialized) {
         wifiStatus = WL_IDLE_STATUS;
     }
@@ -136,7 +152,7 @@ bool ESPHostLwIP::begin() {
         CEspControl::getInstance().setWifiMode(WIFI_MODE_STA);
         if (CEspControl::getInstance().connectAccessPoint(ap) != ESP_CONTROL_OK) {
             wifiStatus = WL_CONNECT_FAILED;
-            ethernet_arch_lwip_end();
+            ethernet_arch_lwip_gpio_unmask();
             return false;
         }
         CEspControl::getInstance().getAccessPointConfig(ap);
@@ -152,7 +168,7 @@ bool ESPHostLwIP::begin() {
         int rv = CEspControl::getInstance().startSoftAccessPoint(softAP);
         if (rv != ESP_CONTROL_OK) {
             wifiStatus = WL_AP_FAILED;
-            ethernet_arch_lwip_end();
+            ethernet_arch_lwip_gpio_unmask();
             return false;
         }
         CEspControl::getInstance().getSoftAccessPointConfig(softAP);

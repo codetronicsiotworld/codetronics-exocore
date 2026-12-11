@@ -18,9 +18,17 @@
 */
 
 #include "BLE.h"
-#include "BLEDebug.h"
 #include <btstack.h>
 #include <BluetoothLock.h>
+#ifdef ESPHOST_BT
+// Textual include on purpose: the Arduino library dependency scanner ignores
+// #ifdef, so the ESPHost library is linked for any BLE build (on boards
+// without it the code is dropped by --gc-sections).  It is required because
+// the ESP-Hosted BT glue (EsphostedBtGlue.cpp, pulled in by
+// esphostedBtGlueInstall() in begin()) lives in that library.
+#include <CEspControl.h>
+#include <esphosted_bt.h>
+#endif
 
 #define CCALLBACKNAME _BLECB
 #include <ctocppcallback.h>
@@ -68,6 +76,17 @@ void BLEClass::setSecurity(BLESecurityMode m) {
 }
 
 void BLEClass::begin(String name) {
+#ifdef ESPHOST_BT
+    // ESP-Hosted controller: pull the driver glue in (registers the CEspControl
+    // hooks with the core), then bring up the link + BTstack transport before
+    // hci_power_control below (no-op on the CYW43/Pico W path).  If the
+    // link never came up, BTstack is uninitialized — bail out rather than
+    // fault in l2cap_init/hci_add_event_handler.
+    esphostedBtGlueInstall();
+    if (!esphostedBtInit()) {
+        return;
+    }
+#endif
 
     _advertising.setName(name.c_str());
 
@@ -92,7 +111,8 @@ void BLEClass::begin(String name) {
 
     hci_power_control(HCI_POWER_ON);
 
-    // Wait until we have an addr...
+    // Wait until we have an addr...  (delay() services the ESP-Hosted HCI
+    // link, so the HCI_Reset/read_BDA exchange completes during setup().)
     while (!_addr) {
         delay(10);
     }
@@ -237,44 +257,44 @@ void BLEClass::packetHandler(uint8_t type, uint16_t channel, uint8_t *packet, ui
             break;
 
         case SM_EVENT_JUST_WORKS_REQUEST:
-            DEBUGBLE("Just Works requested\n");
+            DEBUGBT("Just Works requested");
             sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
             break;
         case SM_EVENT_NUMERIC_COMPARISON_REQUEST:
-            DEBUGBLE("Confirming numeric comparison: %" PRIu32 "\n", sm_event_numeric_comparison_request_get_passkey(packet));
+            DEBUGBT("Confirming numeric comparison: %" PRIu32 "", sm_event_numeric_comparison_request_get_passkey(packet));
             sm_numeric_comparison_confirm(sm_event_passkey_display_number_get_handle(packet));
             break;
         case SM_EVENT_PASSKEY_DISPLAY_NUMBER:
-            DEBUGBLE("Display Passkey: %" PRIu32 "\n", sm_event_passkey_display_number_get_passkey(packet));
+            DEBUGBT("Display Passkey: %" PRIu32 "", sm_event_passkey_display_number_get_passkey(packet));
             break;
         case SM_EVENT_IDENTITY_CREATED:
             sm_event_identity_created_get_identity_address(packet, addr);
-            DEBUGBLE("Identity created: type %u address %s\n", sm_event_identity_created_get_identity_addr_type(packet), bd_addr_to_str(addr));
+            DEBUGBT("Identity created: type %u address %s", sm_event_identity_created_get_identity_addr_type(packet), bd_addr_to_str(addr));
             break;
         case SM_EVENT_IDENTITY_RESOLVING_SUCCEEDED:
             sm_event_identity_resolving_succeeded_get_identity_address(packet, addr);
-            DEBUGBLE("Identity resolved: type %u address %s\n", sm_event_identity_resolving_succeeded_get_identity_addr_type(packet), bd_addr_to_str(addr));
+            DEBUGBT("Identity resolved: type %u address %s", sm_event_identity_resolving_succeeded_get_identity_addr_type(packet), bd_addr_to_str(addr));
             break;
         case SM_EVENT_IDENTITY_RESOLVING_FAILED:
             sm_event_identity_created_get_address(packet, addr);
-            DEBUGBLE("Identity resolving failed\n");
+            DEBUGBT("Identity resolving failed");
             break;
         case SM_EVENT_PAIRING_STARTED:
-            DEBUGBLE("Pairing started\n");
+            DEBUGBT("Pairing started");
             break;
         case SM_EVENT_PAIRING_COMPLETE:
             switch (sm_event_pairing_complete_get_status(packet)) {
             case ERROR_CODE_SUCCESS:
-                DEBUGBLE("Pairing complete, success\n");
+                DEBUGBT("Pairing complete, success");
                 break;
             case ERROR_CODE_CONNECTION_TIMEOUT:
-                DEBUGBLE("Pairing failed, timeout\n");
+                DEBUGBT("Pairing failed, timeout");
                 break;
             case ERROR_CODE_REMOTE_USER_TERMINATED_CONNECTION:
-                DEBUGBLE("Pairing failed, disconnected\n");
+                DEBUGBT("Pairing failed, disconnected");
                 break;
             case ERROR_CODE_AUTHENTICATION_FAILURE:
-                DEBUGBLE("Pairing failed, authentication failure with reason = %u\n", sm_event_pairing_complete_get_reason(packet));
+                DEBUGBT("Pairing failed, authentication failure with reason = %u", sm_event_pairing_complete_get_reason(packet));
                 break;
             default:
                 break;
@@ -381,7 +401,7 @@ void BLEClass::advertisementHandler(uint8_t *packet) {
             break;
 
         default:
-            // DEBUGV("Advertising Data Type 0x%02x not handled yet\n", data_type);
+            DEBUGBT("Advertising Data Type 0x%02x not handled yet", data_type);
             break;
         }
     }

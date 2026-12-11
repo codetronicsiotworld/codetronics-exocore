@@ -152,19 +152,10 @@ public:
         return true;
     }
 
-    bool softAPdisconnect(bool wifioff = false) {
-        (void) wifioff;
-#if defined(PICO_CYW43_SUPPORTED)
-        if (_mode == WIFI_AP_STA) {
-            // Only tear down AP, keep STA
-            return disconnectAP();
-        }
-#endif
-        disconnect();
-        return true;
-    }
+    // Stop the AP and its DHCP server. With wifioff, also deselect the AP role.
+    bool softAPdisconnect(bool wifioff = false);
 
-    // Disconnect only the AP side in AP_STA mode
+    // Stop a running AP and deselect its role, preserving any station connection.
     bool disconnectAP();
 
     uint8_t softAPgetStationNum();
@@ -247,6 +238,38 @@ public:
         return: one value of wl_status_t enum
     */
     int disconnect(bool wifi_off = false);
+
+    /*
+        Pico W / Pico 2 W: leave the network(s) and power the CYW43 chip off (WL_ON low).  end() and disconnect() leave the
+        chip powered (about 20 mA); powered off the board draws about 4 mA (Pico 2 W) in a LowPower sleep.  The SSID and
+        password of the last begin() are remembered for powerOn().
+
+        The chip carries Bluetooth as well as WiFi: this powers all of it off, so a Bluetooth link and advertising end too.  powerOn() restores WiFi only; a sketch
+        that uses Bluetooth has to start the Bluetooth stack again after powerOn().
+
+        return: true if the chip is off (also when it was off already), false if there is no CYW43 chip on this board (the call is declared on every board and does nothing there)
+    */
+    bool powerOff();
+
+    /*
+        Power the CYW43 chip on again (it reloads its firmware) and, with reconnect, join the network of the last begin()
+        again, as begin() does (it blocks until connected or twice timeoutMs); with no earlier begin() the chip is only powered up.  A static address set with config() is kept.
+        Without reconnect the chip is only powered up and left in station mode; call begin() when you want it to join.
+
+        return: true when powered on (and connected, with reconnect), false on failure or when there is no CYW43 chip
+    */
+    bool powerOn(bool reconnect = true, uint32_t timeoutMs = 15000);
+
+    /*
+        return: false after powerOff() until powerOn(), and always false on a board without the CYW43 chip
+    */
+    bool isPoweredOn() const {
+#if defined(PICO_CYW43_SUPPORTED)
+        return !_cywOff;
+#else
+        return false;
+#endif
+    }
 
     void end(void);
 
@@ -440,6 +463,7 @@ private:
     uint8_t _bssid[6];
     String _password;
     bool _wifiHWInitted = false;
+    bool _cywOff = false;
 
     // AP hardware and credentials
     bool _apHWInitted = false;
@@ -454,6 +478,7 @@ private:
 
     // ESP compat and mode tracking
     bool _calledESP = false; // Should we behave like the ESP8266 for connect?
+    bool _beginAsAP = false; // WiFi.mode(WIFI_AP) explicitly selects AP startup for begin()
     WiFiMode_t _mode = WIFI_OFF;
 };
 

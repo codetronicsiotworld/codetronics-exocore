@@ -40,8 +40,10 @@
 #include <hardware/gpio.h>
 #include <hardware/regs/addressmap.h>
 #include <hardware/spi.h>
+#include <hardware/structs/ioqspi.h>
 #include <hardware/structs/qmi.h>
 #include <hardware/structs/xip_ctrl.h>
+#include <hardware/sync.h>
 #include <pico/runtime_init.h>
 
 // Include TLSF in this compilation unit
@@ -71,11 +73,6 @@ size_t __psram_heap_size = 0;
 
 
 
-#include <hardware/structs/ioqspi.h>
-#include <hardware/structs/qmi.h>
-#include <hardware/structs/xip_ctrl.h>
-#include <hardware/clocks.h>
-#include <hardware/sync.h>
 
 size_t __no_inline_not_in_flash_func(psram_detect)(void) {
     int psram_size = 0;
@@ -315,6 +312,7 @@ void *__psram_calloc(size_t num, size_t size) {
 }
 
 static bool max_free_walker(void *ptr, size_t size, int used, void *user) {
+    (void) ptr;
     size_t *max_size = (size_t *)user;
     if (!used && *max_size < size) {
         *max_size = size;
@@ -334,6 +332,8 @@ size_t __psram_largest_free_block() {
 }
 
 static bool memory_size_walker(void *ptr, size_t size, int used, void *user) {
+    (void) ptr;
+    (void) used;
     *((size_t *)user) += size;
     return true;
 }
@@ -350,6 +350,7 @@ size_t __psram_total_space() {
 }
 
 static bool memory_used_walker(void *ptr, size_t size, int used, void *user) {
+    (void) ptr;
     if (used) {
         *((size_t *)user) += size;
     }
